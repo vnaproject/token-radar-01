@@ -1,34 +1,30 @@
-// Token Radar entry (Node 22, standard library only) -- model "radar-5".
+// Token Radar entry (Node 22, standard library only) -- model "radar-6".
 //
 // Reads the sealed snapshot (default /input/snapshot.json, or --input
-// <snapshot.json|directory>), fits radar-5's calibration from the
-// snapshot's own live-token protocols and tests every term of the recipe
-// held-out (a joint grid of 14,784 recipes over two folds) before it
-// uses it, scores every board-eligible pre-token protocol with the model
-// in lib/model.ts, writes the ranked board to /output/board.json, writes
-// the dashboard's data as /output/data.js, copies dashboard/ and
-// screenshots/ into /output, and writes /output/dossier.json with the
-// vendored make.fun library so the scorer can rebuild it byte for byte.
+// <snapshot.json|directory>), executes the shared two-stage model in
+// ./dashboard/model.js (the exact same code the dashboard runs in the
+// browser to refit and verify all 198 rows), writes /output/board.json,
+// writes the compact snapshot + manifest to /output/data.js, copies
+// dashboard/ and screenshots/ into /output, and writes /output/dossier.json
+// with the vendored make.fun library.
 //
 // Local run:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../kit/token-radar-01-kit/input/snapshot.json
-// The grader instead mounts the snapshot at /input and takes /output.
+//   MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01/kit/token-radar-01-kit/input/snapshot.json
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
+const require = createRequire(import.meta.url);
+const RadarModel = require('./dashboard/model.js');
 
-// Caps the scorer enforces on the output: the dossier text cap shapes the
-// bytes; the screenshot and dashboard caps refuse anything past them.
 const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** Read `--name <value>` (or `--name=<value>`) from the arguments, else `fallback`. */
 function arg(name: string, fallback: string): string {
   const at = process.argv.indexOf(`--${name}`);
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
@@ -48,21 +44,33 @@ if (!existsSync(inputFile)) {
 }
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
+const snapshot = RadarModel.parseSnapshot(readFileSync(inputFile, 'utf8'));
+const { board, radar } = RadarModel.buildRadar(snapshot);
+const issue = RadarModel.boardIssue(board, snapshot);
 if (issue !== null) fail(`the model wrote a board the gate refuses: ${issue}`);
+
+const manifest = {
+  model_version: radar.model_version,
+  checksum: radar.checksum,
+  board_size: radar.board_size,
+  watchlist_size: radar.watchlist_size,
+  ledger_total: radar.ledger.total,
+  top_implied_usd: board[0]!.implied_value_usd,
+  median_implied_usd: radar.median_implied_usd,
+};
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar));
+writeFileSync(
+  join(out, 'data.js'),
+  `window.RADAR_SNAPSHOT=${JSON.stringify(snapshot)};\nwindow.RADAR_MANIFEST=${JSON.stringify(manifest)};\n`,
+);
 
-/** Copy one directory's flat regular files into `to`, skipping dot-names. Returns the names copied. */
 function copyFlat(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
   mkdirSync(to, { recursive: true });
   const copied: string[] = [];
-  for (const name of readdirSync(from)) {
+  for (const name of readdirSync(from).sort()) {
     if (name.startsWith('.')) continue;
     const path = join(from, name);
     if (!statSync(path).isFile()) continue;
@@ -76,21 +84,33 @@ const dashFiles = copyFlat(join(here, 'dashboard'), join(out, 'dashboard'));
 if (!dashFiles.includes('index.html')) fail('dashboard/ holds no index.html');
 const shots = copyFlat(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
-  fail(`screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view`);
+  fail(`screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3-4 screenshots`);
 }
 for (const name of shots) {
-  if (!IMAGE_NAME.test(name)) fail(`screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters`);
+  if (!IMAGE_NAME.test(name)) fail(`screenshots/${name}: invalid screenshot filename`);
 }
 
-// The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(
   join(out, 'dossier.json'),
-  buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }),
+  buildDossier(out, {
+    text_max_bytes: TEXT_MAX_BYTES,
+    screenshots: SCREENSHOT_CAPS,
+    dashboard: { max_files: 400, max_bytes: 4_194_304 },
+  }),
 );
 
+let nFarm = 0;
+let nMarg = 0;
+let nSkip = 0;
+for (const r of board) {
+  if (r.verdict_5k === 'FARM') nFarm++;
+  else if (r.verdict_5k === 'MARGINAL') nMarg++;
+  else nSkip++;
+}
+
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: radar-5 calibration from ${radar.calibration.sample_size} live protocols: median mcap/TVL ${radar.calibration.median_ratio.toFixed(3)}, fitted log-log slope ${radar.calibration.fitted_slope.toFixed(2)}, joint grid ${radar.calibration.validation.grid_combos} recipes, recipe β=${radar.calibration.recipe.beta} growth ${radar.calibration.recipe.growthWeight} chain ${radar.calibration.recipe.chainBonus} category k=${radar.calibration.recipe.categoryK} maturity ${radar.calibration.recipe.maturityRange}, held-out log RMSE ${radar.calibration.validation.final_rmse.toFixed(6)} (MAE ${radar.calibration.validation.final_mae_log.toFixed(6)}), joint best ${radar.calibration.validation.best_overall.mean.toFixed(6)}, top implied $${board[0]!.implied_value_usd.toLocaleString('en-US')}\n` +
-    `token radar: held-out terms kept: ${radar.calibration.validation.terms.filter((t) => t.kept).map((t) => t.term).join(', ') || 'none'}; dropped: ${radar.calibration.validation.terms.filter((t) => !t.kept).map((t) => t.term).join(', ') || 'none'}\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+  `token radar: ledger ${radar.ledger.ranked_total} ranked + ${radar.ledger.token_total} token + ${radar.ledger.excluded_total} excluded = ${radar.ledger.total} (${radar.watchlist_size}/${radar.watchlist_size} watchlist)\n` +
+    `token radar: Stage 1 (n=${radar.stage1.sample_size} clean priced) slope=${radar.stage1.slope.toFixed(4)} LOO RMSE=${radar.stage1.loo_rmse.toFixed(4)} WF RMSE=${radar.stage1.wf_rmse.toFixed(4)} (med ${radar.stage1.wf_med_factor.toFixed(2)}x)\n` +
+    `token radar: Stage 2 (n=${radar.stage2.sample_size} peers, ${radar.stage2.tokens_recorded} tokens) LOO Brier=${radar.stage2.loo_brier.toFixed(4)} vs base ${radar.stage2.loo_base_brier.toFixed(4)} (AUC ${radar.stage2.loo_auc.toFixed(3)}), WF Brier=${radar.stage2.wf_brier.toFixed(4)} vs base ${radar.stage2.wf_base_brier.toFixed(4)}\n` +
+    `token radar: Honesty ${radar.honesty.in_50}/${radar.honesty.n} (${(radar.honesty.pct_50 * 100).toFixed(1)}% in P25-P75), ${radar.honesty.in_80}/${radar.honesty.n} (${(radar.honesty.pct_80 * 100).toFixed(1)}% in P10-P90); $5K verdicts: ${nFarm} FARM / ${nMarg} MARGINAL / ${nSkip} SKIP; checksum=${radar.checksum}\n`,
 );
