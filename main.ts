@@ -1,14 +1,14 @@
-// Token Radar entry (Node 22, standard library only) -- model "radar-4".
+// Token Radar entry (Node 22, standard library only) -- model "radar-5".
 //
 // Reads the sealed snapshot (default /input/snapshot.json, or --input
-// <snapshot.json|directory>), fits radar-4's calibration from the
+// <snapshot.json|directory>), fits radar-5's calibration from the
 // snapshot's own live-token protocols and tests every term of the recipe
-// held-out (two folds) before it uses it, scores every board-eligible
-// pre-token protocol with the model in lib/model.ts, writes the ranked
-// board to /output/board.json, writes the dashboard's data as
-// /output/data.js, copies dashboard/ and screenshots/ into /output, and
-// writes /output/dossier.json with the vendored make.fun library so the
-// scorer can rebuild it byte for byte.
+// held-out (a joint grid of 14,784 recipes over two folds) before it
+// uses it, scores every board-eligible pre-token protocol with the model
+// in lib/model.ts, writes the ranked board to /output/board.json, writes
+// the dashboard's data as /output/data.js, copies dashboard/ and
+// screenshots/ into /output, and writes /output/dossier.json with the
+// vendored make.fun library so the scorer can rebuild it byte for byte.
 //
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../kit/token-radar-01-kit/input/snapshot.json
@@ -90,7 +90,7 @@ writeFileSync(
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: radar-4 calibration from ${radar.calibration.sample_size} live protocols: median mcap/TVL ${radar.calibration.median_ratio.toFixed(3)}, fitted log-log slope ${radar.calibration.fitted_slope.toFixed(2)}, held-out beta ${radar.calibration.active.beta.toFixed(2)}, held-out log RMSE ${radar.calibration.validation.final_rmse.toFixed(3)}, top implied $${board[0]!.implied_value_usd.toLocaleString('en-US')}\n` +
+    `token radar: radar-5 calibration from ${radar.calibration.sample_size} live protocols: median mcap/TVL ${radar.calibration.median_ratio.toFixed(3)}, fitted log-log slope ${radar.calibration.fitted_slope.toFixed(2)}, joint grid ${radar.calibration.validation.grid_combos} recipes, recipe β=${radar.calibration.recipe.beta} growth ${radar.calibration.recipe.growthWeight} chain ${radar.calibration.recipe.chainBonus} category k=${radar.calibration.recipe.categoryK} maturity ${radar.calibration.recipe.maturityRange}, held-out log RMSE ${radar.calibration.validation.final_rmse.toFixed(6)} (MAE ${radar.calibration.validation.final_mae_log.toFixed(6)}), joint best ${radar.calibration.validation.best_overall.mean.toFixed(6)}, top implied $${board[0]!.implied_value_usd.toLocaleString('en-US')}\n` +
     `token radar: held-out terms kept: ${radar.calibration.validation.terms.filter((t) => t.kept).map((t) => t.term).join(', ') || 'none'}; dropped: ${radar.calibration.validation.terms.filter((t) => !t.kept).map((t) => t.term).join(', ') || 'none'}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

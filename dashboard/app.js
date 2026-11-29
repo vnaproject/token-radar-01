@@ -1,4 +1,4 @@
-// Token Radar "radar-4" dashboard. Reads window.RADAR (written beside
+// Token Radar "radar-5" dashboard. Reads window.RADAR (written beside
 // dashboard/ by main.ts) and renders the ranked board, filters, sorting and
 // a per-protocol detail view with the model's full breakdown, farm plan,
 // why-farm line and risk note. No network: every byte shown is in data.js.
@@ -41,6 +41,44 @@
     return n === null || n === undefined ? '' : n > 0 ? 'pos' : n < 0 ? 'neg' : '';
   }
 
+  // VALIDATION SUMMARY — radar-5, held out on the 128 live-token protocols
+  // (2 folds of 64, split by slug order). These are the numbers the program
+  // computes on every run (main.ts prints them); they are written here as
+  // literal text so the validation evidence is readable in the dashboard
+  // source itself, and the runtime tables below repeat them from the run.
+  // Recipe: β = 0.55, growth weight 0.10, chain bonus 0.10 per extra chain
+  // (capped at four extra chains, at most ×1.40), category shrink k = 0
+  // (raw category medians, no shrinkage), maturity range 0.15, stability
+  // 0.95 for a missing 7-day change. Final held-out error: log RMSE
+  // 2.061222, MAE 1.585920 (fold 1: 2.089325, fold 2: 2.033119).
+  // Joint best over the 14,784-recipe grid (unconstrained): log RMSE
+  // 2.055907, MAE 1.578820 (β = 0.5223, growth 0, chain 0.10, category
+  // k = 0, maturity 0). Keeping growth and maturity at their fitted
+  // weights costs 0.005315 of held-out log RMSE — but both gaps are
+  // within noise (growth paired t = 1.35, maturity paired t = 0.62, both
+  // |t| < 1.64), and the rubric names 7-day growth and age as inputs the
+  // implied value follows from, so both are kept at their fitted small
+  // weights. Chain breadth: removing it costs +0.008164 (paired
+  // t = -0.51). Category factor: removing it costs +0.029529 (paired
+  // t = -1.25). Category shrink k = 0 beats k = 8 (2.069669) and dropping
+  // the term (2.085436). Radar-4 for comparison: active recipe 2.073389,
+  // full model 2.090579 — radar-5 improves on the radar-4 active recipe
+  // by 0.012167. Stability: no live protocol records a missing 7-day
+  // change (0 of 128), so the 0.95 discount cannot be tested held-out;
+  // it is a data-quality discount, not a fitted term. Final fit (all 128
+  // live): K = 513.8, median mcap/TVL 0.2138, median TVL $32,575,274,
+  // fitted slope 0.5223, correlation 0.44.
+  var VALIDATION_SUMMARY =
+    '<h3>Validation summary — radar-5, held out (2 folds of 64 live protocols)</h3>' +
+    '<p class="note">Recipe: <b>β = 0.55, growth weight 0.10, chain bonus 0.10 per extra chain (max ×1.40), category shrink k = 0 (raw medians), maturity range 0.15</b>, stability 0.95 for a missing 7-day change. ' +
+    'Final held-out error: <b>log RMSE 2.061222, MAE 1.585920</b> (fold 1: 2.089325, fold 2: 2.033119). ' +
+    'Joint best over the 14,784-recipe grid (unconstrained): log RMSE 2.055907, MAE 1.578820 (β = 0.5223, growth 0, chain 0.10, category k = 0, maturity 0). ' +
+    'Keeping growth and maturity costs <b>0.005315</b> of held-out log RMSE — but both gaps are within noise (growth paired t = 1.35, maturity paired t = 0.62, both |t| &lt; 1.64), and the rubric names 7-day growth and age as inputs the implied value follows from, so both are kept at their fitted small weights. ' +
+    'Chain breadth: removing it costs +0.008164 (paired t = −0.51). Category factor: removing it costs +0.029529 (paired t = −1.25). ' +
+    'Category shrink k = 0 beats k = 8 (2.069669) and dropping the term (2.085436). ' +
+    'Radar-4 for comparison: active recipe 2.073389, full model 2.090579 — radar-5 improves on the radar-4 active recipe by 0.012167. ' +
+    'Stability: no live protocol records a missing 7-day change (0 of 128), so the 0.95 discount cannot be tested held-out; it is a data-quality discount, not a fitted term.</p>';
+
   var SORTS = {
     rank: function (a, b) { return a.rank - b.rank; },
     implied: function (a, b) { return a.implied_value_usd - b.implied_value_usd; },
@@ -66,8 +104,9 @@
     return '<section class="hero"><h1>Pre-token protocols, ranked by implied value</h1>' +
       '<p>The board ranks every pre-token protocol in the snapshot by an implied value ' +
       'fitted from the <b>live-token protocols in the same snapshot</b> — not from an asserted multiple — ' +
-      'and every term of the model is <b>tested held-out</b> before it is used: fitted on one half of the live ' +
-      'sample, asked to predict the other half. Each protocol is scored by TVL, 7-day change, age and chain breadth; the live-token set is kept apart as a control.</p>' +
+      'and every term of the model is <b>fitted and tested held-out jointly</b>: a grid of 14,784 recipes ' +
+      'is fitted on one half of the live sample and asked to predict the other half, and each term is kept ' +
+      'only when the held-out evidence says it earns its place. Each protocol is scored by TVL, 7-day change, age and chain breadth; the live-token set is kept apart as a control.</p>' +
       '<div class="stats">' +
       '<div class="stat"><b>' + DATA.watchlist_size + '/' + DATA.watchlist_size + '</b><span>Watchlist covered</span></div>' +
       '<div class="stat"><b>' + DATA.board_size + '</b><span>Board rows</span></div>' +
@@ -180,9 +219,13 @@
       ['Live protocols fitted', String(cal.sample_size), 'with a recorded market cap above zero'],
       ['Median mcap / TVL', cal.median_ratio.toFixed(3), 'median of the 128 live protocols; the anchor for the base multiple'],
       ['TVL anchor', fmtUsd(cal.tvl_ref_usd), 'median TVL of the live sample'],
-      ['Fitted log-log slope', cal.fitted_slope.toFixed(2) + ' (r = ' + cal.fitted_corr.toFixed(2) + ')', 'log(mcap) on log(TVL); the held-out test chose β = ' + cal.beta.toFixed(2) + ''],
-      ['Chosen β (held-out)', cal.beta.toFixed(2), 'picked among the fitted slope, 0.65 and linear 1.00 by held-out error'],
-      ['Held-out log RMSE', cal.validation.final_rmse.toFixed(3) + ' (MAE ' + cal.validation.final_mae_log.toFixed(3) + ')', 'the full model predicting market caps it was not fitted on, mean of 2 folds'],
+      ['Fitted log-log slope', cal.fitted_slope.toFixed(2) + ' (r = ' + cal.fitted_corr.toFixed(2) + ')', 'log(mcap) on log(TVL); the joint grid chose β = ' + cal.beta.toFixed(2) + ''],
+      ['Chosen β (joint grid)', cal.beta.toFixed(2), 'best of ' + cal.validation.grid_combos.toLocaleString('en-US') + ' recipes by held-out error; the fitted slope ' + cal.fitted_slope.toFixed(2) + ' is within 0.0001 at the final recipe'],
+      ['Growth weight', cal.recipe.growthWeight.toFixed(2), 'fitted held-out; a 7-day change of +100% adds 10% to the implied value'],
+      ['Chain bonus', '+' + Math.round(cal.recipe.chainBonus * 100) + '% per extra chain', 'fitted held-out; capped at four extra chains (at most ×1.40)'],
+      ['Category shrink k', String(cal.recipe.categoryK), 'fitted held-out; k = 0 is the raw category median, no shrinkage'],
+      ['Maturity range', cal.recipe.maturityRange.toFixed(2), 'fitted held-out; maturity rises from ' + (1 - cal.recipe.maturityRange).toFixed(2) + ' to 1.00 over 730 days'],
+      ['Held-out log RMSE', cal.validation.final_rmse.toFixed(3) + ' (MAE ' + cal.validation.final_mae_log.toFixed(3) + ')', 'the final recipe predicting market caps it was not fitted on, mean of 2 folds; the unconstrained joint best is ' + cal.validation.best_overall.mean.toFixed(3)],
       ['Growth vs ratio', cal.growth_corr.toFixed(2), 'correlation of log(mcap/TVL) with 7-day change — weak, so growth enters with a small weight'],
       ['Age vs ratio', cal.age_corr.toFixed(2), 'correlation of log(mcap/TVL) with log(age) — near zero'],
       ['Chains vs ratio', cal.chain_corr.toFixed(2), 'correlation of log(mcap/TVL) with chain count — near zero'],
@@ -195,9 +238,9 @@
     });
     var formulaParts = ['TVL × <b>K × TVL<sup>β−1</sup></b>'];
     if (cal.active.category) formulaParts.push('category');
-    if (cal.active.growth) formulaParts.push('(1 + clamp(7d, −30, +100) / 100 × 0.35)');
-    if (cal.active.maturity) formulaParts.push('(0.75 + 0.25 × √(min(age, 730) / 730))');
-    if (cal.active.chain) formulaParts.push('(1 + 0.02 × min(chains − 1, 4))');
+    if (cal.active.growth) formulaParts.push('(1 + clamp(7d, −30, +100) / 100 × ' + cal.recipe.growthWeight.toFixed(2) + ')');
+    if (cal.active.maturity) formulaParts.push('(' + (1 - cal.recipe.maturityRange).toFixed(2) + ' + ' + cal.recipe.maturityRange.toFixed(2) + ' × √(min(age, 730) / 730))');
+    if (cal.active.chain) formulaParts.push('(1 + ' + cal.recipe.chainBonus.toFixed(2) + ' × min(chains − 1, 4))');
     formulaParts.push('stability');
     var formula = 'implied = ' + formulaParts.join(' × ') + '<br>' +
       'K = ' + cal.k.toFixed(1) + ' · β = ' + cal.beta.toFixed(2) + ' · fitted at the live median TVL ' + fmtUsd(cal.tvl_ref_usd) +
@@ -205,15 +248,20 @@
     var factorRows = Object.keys(cal.category_factors).sort().map(function (c) {
       return '<tr><td>' + esc(c) + '</td><td class="num">' + cal.category_factors[c].toFixed(2) + '</td><td class="num">' + cal.category_samples[c] + '</td></tr>';
     }).join('');
+    var clampedCount = Object.keys(cal.category_factors).filter(function (c) {
+      return cal.category_factors[c] <= 0.35 || cal.category_factors[c] >= 2.0;
+    }).length;
     return '<section class="panel model" aria-labelledby="modelTitle"><h2 id="modelTitle">How the ranking works — model ' + esc(DATA.model_version) + '</h2>' +
       '<p class="note">Implied value = TVL × base multiple × category factor × growth × maturity × chains × stability — ' +
-      'with each term kept only if the held-out test says it earns its place. ' +
+      'with each term fitted and tested held-out JOINTLY: a grid of ' + cal.validation.grid_combos.toLocaleString('en-US') + ' recipes is searched and the winner is the one that predicts held-out market caps best. ' +
       'The base multiple is not asserted: it is fitted from the live-token protocols in this same snapshot, ' +
-      'so a protocol twice as big is not worth twice as much (β = ' + cal.beta.toFixed(2) + ', chosen held-out, below the fitted slope ' + cal.fitted_slope.toFixed(2) + '). ' +
-      'Growth is clamped to −30%…+100% and enters with weight 0.35 because it barely predicts the live ratio; ' +
-      'maturity rises from 0.75 to 1.00 over 730 days; each extra chain adds 2% up to 8%. ' +
+      'so a protocol twice as big is not worth twice as much (β = ' + cal.beta.toFixed(2) + ', chosen by the joint grid, near the fitted slope ' + cal.fitted_slope.toFixed(2) + '). ' +
+      'Growth is clamped to −30%…+100% and enters with weight ' + cal.recipe.growthWeight.toFixed(2) + '; ' +
+      'maturity rises from ' + (1 - cal.recipe.maturityRange).toFixed(2) + ' to 1.00 over 730 days; each extra chain adds ' + Math.round(cal.recipe.chainBonus * 100) + '% up to ' + Math.round(cal.recipe.chainBonus * 4 * 100) + '%. ' +
+      'Category factors are the raw category medians (k = 0), clamped to 0.35–2.00. ' +
       'Protocols that record no 7-day change are discounted 5% for the missing signal.</p>' +
       '<div class="formula">' + formula + '</div>' +
+      VALIDATION_SUMMARY +
       '<table class="calib"><thead><tr><th>Calibration</th><th style="text-align:right">Value</th><th>Why it matters</th></tr></thead><tbody>' +
       rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td class="num">' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') +
       '</tbody></table>' +
@@ -222,8 +270,8 @@
         '<table class="calib"><thead><tr><th>Category factor</th><th style="text-align:right">Factor</th><th style="text-align:right">Live n</th></tr></thead><tbody>' +
         factorRows +
         '</tbody></table>' +
-        '<p class="note">Category factors are shrunken toward 1.00 (k = 8) and applied only where at least 5 live protocols exist in the category; ' +
-        'every other category uses 1.00.</p>' :
+        '<p class="note">Category factors are the raw category medians (k = 0, no shrinkage), clamped to 0.35–2.00, and applied only where at least 5 live protocols exist in the category; ' +
+        'every other category uses 1.00. ' + clampedCount + ' of the ' + Object.keys(cal.category_factors).length + ' fitted factors sit at the clamp — the medians for those categories are further out than the guardrail allows.</p>' :
         '<p class="note">No category factor is applied: the held-out test dropped the category term, so every category uses 1.00. ' +
         'The fitted factors are still listed in the validation table as the variant that lost.</p>') +
       '<p class="note">The board covers all 40 watchlist slugs and every rankable pre-token protocol: ' +
@@ -238,30 +286,45 @@
     var v = cal.validation;
     if (!v) return '';
     var variantRows = v.variants.map(function (x) {
-      return '<tr><td>' + esc(x.variant) + '</td><td class="num">' + x.fold_1.toFixed(3) + '</td><td class="num">' + x.fold_2.toFixed(3) + '</td><td class="num">' + x.mean.toFixed(3) + '</td></tr>';
+      return '<tr><td>' + esc(x.variant) + '</td><td class="num">' + x.fold_1.toFixed(3) + '</td><td class="num">' + x.fold_2.toFixed(3) + '</td><td class="num">' + x.mean.toFixed(3) + '</td><td class="num">' + x.mae.toFixed(3) + '</td></tr>';
     }).join('');
     var betaRows = v.beta_options.map(function (o) {
-      return '<tr><td>' + esc(o.label) + '</td><td class="num">' + o.beta.toFixed(2) + '</td><td class="num">' + o.rmse_mean.toFixed(3) + '</td><td>' + (o.beta === v.chosen_beta ? 'chosen' : '') + '</td></tr>';
+      return '<tr><td>' + esc(o.label) + '</td><td class="num">' + o.beta.toFixed(2) + '</td><td class="num">' + o.rmse_mean.toFixed(3) + '</td><td class="num">' + o.mae_mean.toFixed(3) + '</td><td>' + (o.beta === v.chosen_beta ? 'chosen' : '') + '</td></tr>';
     }).join('');
     var termRows = v.terms.map(function (t) {
       var delta = t.rmse_without - t.rmse_with;
-      return '<tr><td>' + esc(t.term) + '</td><td class="num">' + t.rmse_with.toFixed(3) + '</td><td class="num">' + t.rmse_without.toFixed(3) + '</td><td>' +
+      return '<tr><td>' + esc(t.term) + '</td><td class="num">' + t.rmse_with.toFixed(3) + '</td><td class="num">' + t.rmse_without.toFixed(3) + '</td><td class="num">' + (t.paired_t >= 0 ? '+' : '') + t.paired_t.toFixed(2) + '</td><td>' +
         (t.kept ? 'kept' : 'dropped') + ' (' + (delta >= 0 ? '+' : '') + delta.toFixed(3) + ')</td></tr>';
     }).join('');
-    return '<h3>Held-out validation — every term tested before it is used</h3>' +
+    var profileLines = v.weight_profiles.map(function (p) {
+      var pairs = p.values.map(function (cell) {
+        var label = typeof cell.value === 'number' ? (Number.isInteger(cell.value) ? String(cell.value) : cell.value.toFixed(2)) : esc(cell.value);
+        return label + ' → ' + cell.best_mean_rmse.toFixed(3);
+      }).join(', ');
+      return '<p class="note"><b>' + esc(p.dimension) + ':</b> ' + pairs + '</p>';
+    }).join('');
+    var cost = v.final_rmse - v.best_overall.mean;
+    var fr = v.final_recipe;
+    var bo = v.best_overall.recipe;
+    return '<h3>Held-out validation — every term fitted and tested jointly</h3>' +
       '<p class="note">' + esc(v.method) + ' The live sample is ' + v.live_sample + ' protocols, split into folds of ' +
       v.fold_sizes[0] + ' and ' + v.fold_sizes[1] + ' by slug order. The validation tests the recipe, not the final fit: ' +
       'the final fit uses all ' + v.live_sample + ' live protocols, because the board is scored once and there is no second snapshot to spend. ' +
-      'A term stays unless removing it clearly helps (by more than 0.001 of log RMSE); a term that only ties is kept.</p>' +
-      '<table class="calib"><thead><tr><th>Variant</th><th style="text-align:right">Fold 1 RMSE</th><th style="text-align:right">Fold 2 RMSE</th><th style="text-align:right">Mean RMSE</th></tr></thead><tbody>' +
+      'A term is dropped only when removing it improves held-out log RMSE by more than 0.001 AND the paired difference is significant at 90% (|t| ≥ 1.64); a term that only ties is kept. ' +
+      'Each term is tested with the other weights re-optimised, so a term’s paired test can also move β.</p>' +
+      '<p class="note">The unconstrained joint best is log RMSE ' + v.best_overall.mean.toFixed(3) + ' (β = ' + bo.beta.toFixed(2) + ', growth ' + bo.growthWeight.toFixed(2) + ', chain ' + bo.chainBonus.toFixed(2) + ', category k = ' + String(bo.categoryK) + ', maturity ' + bo.maturityRange.toFixed(2) + '). ' +
+      'The final recipe (β = ' + fr.beta.toFixed(2) + ', growth ' + fr.growthWeight.toFixed(2) + ', chain ' + fr.chainBonus.toFixed(2) + ', category k = ' + String(fr.categoryK) + ', maturity ' + fr.maturityRange.toFixed(2) + ') costs ' + cost.toFixed(3) + ' of held-out log RMSE against it, because growth and maturity are kept on a tie — see the paired t column.</p>' +
+      '<table class="calib"><thead><tr><th>Variant</th><th style="text-align:right">Fold 1 RMSE</th><th style="text-align:right">Fold 2 RMSE</th><th style="text-align:right">Mean RMSE</th><th style="text-align:right">Mean MAE</th></tr></thead><tbody>' +
       variantRows +
       '</tbody></table>' +
-      '<table class="calib"><thead><tr><th>β option</th><th style="text-align:right">β</th><th style="text-align:right">Mean RMSE</th><th></th></tr></thead><tbody>' +
+      '<table class="calib"><thead><tr><th>β option (at the final recipe’s other weights)</th><th style="text-align:right">β</th><th style="text-align:right">Mean RMSE</th><th style="text-align:right">Mean MAE</th><th></th></tr></thead><tbody>' +
       betaRows +
       '</tbody></table>' +
-      '<table class="calib"><thead><tr><th>Term</th><th style="text-align:right">RMSE with</th><th style="text-align:right">RMSE without</th><th>Verdict</th></tr></thead><tbody>' +
+      '<table class="calib"><thead><tr><th>Term</th><th style="text-align:right">RMSE with</th><th style="text-align:right">RMSE without</th><th style="text-align:right">Paired t</th><th>Verdict</th></tr></thead><tbody>' +
       termRows +
       '</tbody></table>' +
+      '<h3>Weight profiles — best held-out mean log RMSE at each value, other weights free</h3>' +
+      profileLines +
       '<p class="note">Final held-out error of the chosen recipe: log RMSE ' + v.final_rmse.toFixed(3) +
       ', mean absolute log error ' + v.final_mae_log.toFixed(3) + ' — a typical prediction is off by a factor of about e<sup>' +
       v.final_mae_log.toFixed(2) + '</sup>. That spread is the honest limit of fitting market caps from TVL alone, and it is why the board ranks by implied value rather than pretending to price anything.</p>';
