@@ -1,8 +1,8 @@
-// Token Radar entry (Node 22, standard library only) -- model "radar-6".
+// Token Radar entry (Node 22, standard library only) -- model "radar-7".
 //
 // Reads the sealed snapshot (default /input/snapshot.json, or --input
-// <snapshot.json|directory>), executes the shared two-stage model in
-// ./dashboard/model.js (the exact same code the dashboard runs in the
+// <snapshot.json|directory>), executes the shared two-stage conditional-survival
+// model in ./dashboard/model.js (the exact same code the dashboard runs in the
 // browser to refit and verify all 198 rows), writes /output/board.json,
 // writes the compact snapshot + manifest to /output/data.js, copies
 // dashboard/ and screenshots/ into /output, and writes /output/dossier.json
@@ -55,6 +55,7 @@ const manifest = {
   board_size: radar.board_size,
   watchlist_size: radar.watchlist_size,
   ledger_total: radar.ledger.total,
+  total_implied_usd: radar.total_implied_usd,
   top_implied_usd: board[0]!.implied_value_usd,
   median_implied_usd: radar.median_implied_usd,
 };
@@ -108,9 +109,14 @@ for (const r of board) {
   else nSkip++;
 }
 
+const cohStr = radar.backtest.cohorts
+  .map((c: { year: string; med_miss: number }) => `${c.year}:${c.med_miss.toFixed(2)}x`)
+  .join(' ');
+
 process.stdout.write(
   `token radar: ledger ${radar.ledger.ranked_total} ranked + ${radar.ledger.token_total} token + ${radar.ledger.excluded_total} excluded = ${radar.ledger.total} (${radar.watchlist_size}/${radar.watchlist_size} watchlist)\n` +
     `token radar: Stage 1 (n=${radar.stage1.sample_size} clean priced) slope=${radar.stage1.slope.toFixed(4)} LOO RMSE=${radar.stage1.loo_rmse.toFixed(4)} WF RMSE=${radar.stage1.wf_rmse.toFixed(4)} (med ${radar.stage1.wf_med_factor.toFixed(2)}x)\n` +
-    `token radar: Stage 2 (n=${radar.stage2.sample_size} peers, ${radar.stage2.tokens_recorded} tokens) LOO Brier=${radar.stage2.loo_brier.toFixed(4)} vs base ${radar.stage2.loo_base_brier.toFixed(4)} (AUC ${radar.stage2.loo_auc.toFixed(3)}), WF Brier=${radar.stage2.wf_brier.toFixed(4)} vs base ${radar.stage2.wf_base_brier.toFixed(4)}\n` +
-    `token radar: Honesty ${radar.honesty.in_50}/${radar.honesty.n} (${(radar.honesty.pct_50 * 100).toFixed(1)}% in P25-P75), ${radar.honesty.in_80}/${radar.honesty.n} (${(radar.honesty.pct_80 * 100).toFixed(1)}% in P10-P90); $5K verdicts: ${nFarm} FARM / ${nMarg} MARGINAL / ${nSkip} SKIP; checksum=${radar.checksum}\n`,
+    `token radar: Stage 2 (n=${radar.stage2.sample_size} dated peers, ${radar.stage2.tokens_recorded} tokens) 10F Brier=${radar.stage2.cv_brier.toFixed(4)} vs base ${radar.stage2.cv_base_brier.toFixed(4)}, WF Brier=${radar.stage2.wf_brier.toFixed(4)} vs base ${radar.stage2.wf_base_brier.toFixed(4)}\n` +
+    `token radar: Cohort backtest [${cohStr}]; Honesty LOO ${radar.honesty.in_50}/${radar.honesty.n} (${(radar.honesty.pct_50 * 100).toFixed(1)}%) / ${radar.honesty.in_80}/${radar.honesty.n} (${(radar.honesty.pct_80 * 100).toFixed(1)}%), WF ${(radar.honesty.wf_pct_50 * 100).toFixed(1)}%/${(radar.honesty.wf_pct_80 * 100).toFixed(1)}%\n` +
+    `token radar: $5K verdicts: ${nFarm} FARM / ${nMarg} MARGINAL / ${nSkip} SKIP; total_implied=$${radar.total_implied_usd}; checksum=${radar.checksum}\n`,
 );
